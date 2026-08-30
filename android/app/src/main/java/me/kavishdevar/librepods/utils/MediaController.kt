@@ -106,21 +106,33 @@ object MediaController {
     }
 
     val cb = object : AudioManager.AudioPlaybackCallback() {
-        @RequiresApi(Build.VERSION_CODES.R)
+        @RequiresApi(Build.VERSION_CODES.S)
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
             super.onPlaybackConfigChanged(configs)
             val now = SystemClock.uptimeMillis()
             val isActive = audioManager.isMusicActive
             Log.d("MediaController", "Playback config changed, iPausedTheMedia: $iPausedTheMedia, isActive: $isActive, pausedForOtherDevice: $pausedForOtherDevice, lastKnownIsMusicActive: $lastKnownIsMusicActive")
 
-            if (autoSwitchAncOnPlayback && lastAncAutoSwitchIsActive != isActive) {
-                lastAncAutoSwitchIsActive = isActive
-                val targetMode = if (isActive) NoiseControlMode.NOISE_CANCELLATION else NoiseControlMode.TRANSPARENCY
-                Log.d("MediaController", "Auto-switching noise control mode to $targetMode because playback active: $isActive")
-                ServiceManager.getService()?.aacpManager?.sendControlCommand(
-                    AACPManager.Companion.ControlCommandIdentifiers.LISTENING_MODE.value,
-                    targetMode.ordinal + 1
-                )
+            if (autoSwitchAncOnPlayback) {
+                // isMusicActive only reflects whether a player session exists, not whether the user
+                // paused it (some apps keep the AudioTrack alive after pause); playerState is set by
+                // the app itself the instant play()/pause() is called, so it tracks the button press.
+                val isPlayingNow = configs?.any { config ->
+                    val contentType = config.audioAttributes?.contentType
+                    (contentType == android.media.AudioAttributes.CONTENT_TYPE_MUSIC ||
+                        contentType == android.media.AudioAttributes.CONTENT_TYPE_MOVIE) &&
+                        config.playerState == AudioPlaybackConfiguration.PLAYER_STATE_STARTED
+                } ?: false
+
+                if (lastAncAutoSwitchIsActive != isPlayingNow) {
+                    lastAncAutoSwitchIsActive = isPlayingNow
+                    val targetMode = if (isPlayingNow) NoiseControlMode.NOISE_CANCELLATION else NoiseControlMode.TRANSPARENCY
+                    Log.d("MediaController", "Auto-switching noise control mode to $targetMode because playback active: $isPlayingNow")
+                    ServiceManager.getService()?.aacpManager?.sendControlCommand(
+                        AACPManager.Companion.ControlCommandIdentifiers.LISTENING_MODE.value,
+                        targetMode.ordinal + 1
+                    )
+                }
             }
 
             if (!isActive && lastPlayWithReplay && now - lastPlayTime < 2500L) {
