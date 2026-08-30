@@ -30,6 +30,8 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import androidx.annotation.RequiresApi
+import me.kavishdevar.librepods.bluetooth.AACPManager
+import me.kavishdevar.librepods.data.NoiseControlMode
 import me.kavishdevar.librepods.services.ServiceManager
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -60,6 +62,8 @@ object MediaController {
     private var relativeVolume: Boolean = false
     private var conversationalAwarenessVolume: Int = 2
     private var conversationalAwarenessPauseMusic: Boolean = false
+    private var autoSwitchAncOnPlayback: Boolean = false
+    private var lastAncAutoSwitchIsActive: Boolean? = null
 
     var recentlyLostOwnership: Boolean = false
 
@@ -76,6 +80,7 @@ object MediaController {
         relativeVolume = sharedPreferences.getBoolean("relative_conversational_awareness_volume", false)
         conversationalAwarenessVolume = sharedPreferences.getInt("conversational_awareness_volume", (audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 0.4).toInt())
         conversationalAwarenessPauseMusic = sharedPreferences.getBoolean("conversational_awareness_pause_music", false)
+        autoSwitchAncOnPlayback = sharedPreferences.getBoolean("auto_switch_anc_on_playback", false)
 
         preferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
@@ -87,6 +92,10 @@ object MediaController {
                 }
                 "conversational_awareness_pause_music" -> {
                     conversationalAwarenessPauseMusic = sharedPreferences.getBoolean("conversational_awareness_pause_music", false)
+                }
+                "auto_switch_anc_on_playback" -> {
+                    autoSwitchAncOnPlayback = sharedPreferences.getBoolean("auto_switch_anc_on_playback", false)
+                    lastAncAutoSwitchIsActive = null
                 }
             }
         }
@@ -103,6 +112,16 @@ object MediaController {
             val now = SystemClock.uptimeMillis()
             val isActive = audioManager.isMusicActive
             Log.d("MediaController", "Playback config changed, iPausedTheMedia: $iPausedTheMedia, isActive: $isActive, pausedForOtherDevice: $pausedForOtherDevice, lastKnownIsMusicActive: $lastKnownIsMusicActive")
+
+            if (autoSwitchAncOnPlayback && lastAncAutoSwitchIsActive != isActive) {
+                lastAncAutoSwitchIsActive = isActive
+                val targetMode = if (isActive) NoiseControlMode.NOISE_CANCELLATION else NoiseControlMode.TRANSPARENCY
+                Log.d("MediaController", "Auto-switching noise control mode to $targetMode because playback active: $isActive")
+                ServiceManager.getService()?.aacpManager?.sendControlCommand(
+                    AACPManager.Companion.ControlCommandIdentifiers.LISTENING_MODE.value,
+                    targetMode.ordinal + 1
+                )
+            }
 
             if (!isActive && lastPlayWithReplay && now - lastPlayTime < 2500L) {
                 Log.d("MediaController", "Music paused shortly after play with replay; retrying play")

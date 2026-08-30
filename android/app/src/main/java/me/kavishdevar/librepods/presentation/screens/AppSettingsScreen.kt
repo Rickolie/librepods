@@ -221,6 +221,17 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            StyledList(title = stringResource(R.string.noise_control)) {
+                StyledToggle(
+                    label = stringResource(R.string.auto_switch_anc_on_playback),
+                    description = stringResource(R.string.auto_switch_anc_on_playback_description),
+                    checked = state.autoSwitchAncOnPlaybackEnabled,
+                    onCheckedChange = viewModel::setAutoSwitchAncOnPlaybackEnabled,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             StyledList (title = stringResource(R.string.conversational_awareness)) {
                 StyledToggle(
                     label = stringResource(R.string.conversational_awareness_pause_music),
