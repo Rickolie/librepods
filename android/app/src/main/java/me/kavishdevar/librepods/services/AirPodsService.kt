@@ -581,7 +581,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
         val audioManager = this@AirPodsService.getSystemService(AUDIO_SERVICE) as AudioManager
         MediaController.initialize(
-            audioManager, this@AirPodsService.getSharedPreferences(
+            this@AirPodsService, audioManager, this@AirPodsService.getSharedPreferences(
                 "settings", MODE_PRIVATE
             )
         )
