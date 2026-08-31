@@ -42,6 +42,10 @@
     <string name="auto_switch_anc_on_playback">Automatic Mode Switching</string>
     <string name="auto_switch_anc_on_playback_description">Switch to Noise Cancellation when media starts playing, and to Transparency when it\'s paused. Requires notification access, which you\'ll be asked to grant.</string>
     <string name="media_session_listener_label">Media Playback Detection</string>
+    <string name="auto_switch_anc_play_delay">Delay Before Switching to Noise Cancellation</string>
+    <string name="auto_switch_anc_play_delay_description">How long to wait after playback starts before switching.</string>
+    <string name="auto_switch_anc_pause_delay">Delay Before Switching to Transparency</string>
+    <string name="auto_switch_anc_pause_delay_description">How long to wait after playback pauses before switching.</string>
     <string name="appwidget_text">EXAMPLE</string>
     <string name="add_widget">Add widget</string>
     <string name="noise_control_widget_description">Control Noise Control Mode directly from your Home Screen.</string>

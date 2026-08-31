@@ -259,6 +259,36 @@ fun AppSettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            StyledSlider(
+                label = stringResource(R.string.auto_switch_anc_play_delay),
+                description = stringResource(R.string.auto_switch_anc_play_delay_description),
+                value = state.autoSwitchAncPlayDelaySeconds,
+                valueRange = 0f..3f,
+                snapPoints = listOf(0f),
+                startLabel = "0.0s",
+                endLabel = "3.0s",
+                onValueChange = viewModel::setAutoSwitchAncPlayDelaySeconds,
+                independent = true,
+                enabled = state.autoSwitchAncOnPlaybackEnabled
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            StyledSlider(
+                label = stringResource(R.string.auto_switch_anc_pause_delay),
+                description = stringResource(R.string.auto_switch_anc_pause_delay_description),
+                value = state.autoSwitchAncPauseDelaySeconds,
+                valueRange = 0f..3f,
+                snapPoints = listOf(0f),
+                startLabel = "0.0s",
+                endLabel = "3.0s",
+                onValueChange = viewModel::setAutoSwitchAncPauseDelaySeconds,
+                independent = true,
+                enabled = state.autoSwitchAncOnPlaybackEnabled
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             StyledList (title = stringResource(R.string.conversational_awareness)) {
                 StyledToggle(
                     label = stringResource(R.string.conversational_awareness_pause_music),

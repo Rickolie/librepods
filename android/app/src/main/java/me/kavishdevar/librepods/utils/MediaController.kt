@@ -71,6 +71,9 @@ object MediaController {
     private var conversationalAwarenessPauseMusic: Boolean = false
     private var autoSwitchAncOnPlayback: Boolean = false
     private var lastAncAutoSwitchIsActive: Boolean? = null
+    private var autoSwitchAncPlayDelaySeconds: Float = 0f
+    private var autoSwitchAncPauseDelaySeconds: Float = 0f
+    private var pendingAncAutoSwitchRunnable: Runnable? = null
     private lateinit var appContext: Context
     private var mediaSessionManager: MediaSessionManager? = null
     private lateinit var notificationListenerComponent: ComponentName
@@ -99,6 +102,8 @@ object MediaController {
         conversationalAwarenessVolume = sharedPreferences.getInt("conversational_awareness_volume", (audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 0.4).toInt())
         conversationalAwarenessPauseMusic = sharedPreferences.getBoolean("conversational_awareness_pause_music", false)
         autoSwitchAncOnPlayback = sharedPreferences.getBoolean("auto_switch_anc_on_playback", false)
+        autoSwitchAncPlayDelaySeconds = sharedPreferences.getFloat("auto_switch_anc_play_delay_seconds", 0f)
+        autoSwitchAncPauseDelaySeconds = sharedPreferences.getFloat("auto_switch_anc_pause_delay_seconds", 0f)
 
         preferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
@@ -114,7 +119,15 @@ object MediaController {
                 "auto_switch_anc_on_playback" -> {
                     autoSwitchAncOnPlayback = sharedPreferences.getBoolean("auto_switch_anc_on_playback", false)
                     lastAncAutoSwitchIsActive = null
+                    pendingAncAutoSwitchRunnable?.let { handler.removeCallbacks(it) }
+                    pendingAncAutoSwitchRunnable = null
                     updateMediaSessionTracking()
+                }
+                "auto_switch_anc_play_delay_seconds" -> {
+                    autoSwitchAncPlayDelaySeconds = sharedPreferences.getFloat("auto_switch_anc_play_delay_seconds", 0f)
+                }
+                "auto_switch_anc_pause_delay_seconds" -> {
+                    autoSwitchAncPauseDelaySeconds = sharedPreferences.getFloat("auto_switch_anc_pause_delay_seconds", 0f)
                 }
             }
         }
@@ -190,15 +203,23 @@ object MediaController {
         val isAnyPlaying = trackedControllerCallbacks.keys.any {
             it.playbackState?.state == PlaybackState.STATE_PLAYING
         }
-        if (lastAncAutoSwitchIsActive != isAnyPlaying) {
-            lastAncAutoSwitchIsActive = isAnyPlaying
+        if (lastAncAutoSwitchIsActive == isAnyPlaying) return
+        lastAncAutoSwitchIsActive = isAnyPlaying
+
+        pendingAncAutoSwitchRunnable?.let { handler.removeCallbacks(it) }
+
+        val delaySeconds = if (isAnyPlaying) autoSwitchAncPlayDelaySeconds else autoSwitchAncPauseDelaySeconds
+        val runnable = Runnable {
             val targetMode = if (isAnyPlaying) NoiseControlMode.NOISE_CANCELLATION else NoiseControlMode.TRANSPARENCY
             Log.d("MediaController", "Auto-switching noise control mode to $targetMode because playback active: $isAnyPlaying")
             ServiceManager.getService()?.aacpManager?.sendControlCommand(
                 AACPManager.Companion.ControlCommandIdentifiers.LISTENING_MODE.value,
                 targetMode.ordinal + 1
             )
+            pendingAncAutoSwitchRunnable = null
         }
+        pendingAncAutoSwitchRunnable = runnable
+        handler.postDelayed(runnable, (delaySeconds * 1000).toLong())
     }
 
     val cb = object : AudioManager.AudioPlaybackCallback() {
