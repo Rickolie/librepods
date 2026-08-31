@@ -20,9 +20,13 @@
 
 package me.kavishdevar.librepods.utils
 
+import android.content.ComponentName
+import android.content.Context
 import android.content.SharedPreferences
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -30,8 +34,13 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import androidx.annotation.RequiresApi
+import androidx.core.app.NotificationManagerCompat
+import me.kavishdevar.librepods.bluetooth.AACPManager
+import me.kavishdevar.librepods.data.NoiseControlMode
+import me.kavishdevar.librepods.services.MediaSessionListenerService
 import me.kavishdevar.librepods.services.ServiceManager
 import kotlin.io.encoding.ExperimentalEncodingApi
+import android.media.session.MediaController as PlatformMediaController
 
 object MediaController {
     private var initialVolume: Int? = null
@@ -60,22 +69,41 @@ object MediaController {
     private var relativeVolume: Boolean = false
     private var conversationalAwarenessVolume: Int = 2
     private var conversationalAwarenessPauseMusic: Boolean = false
+    private var autoSwitchAncOnPlayback: Boolean = false
+    private var lastAncAutoSwitchIsActive: Boolean? = null
+    private var autoSwitchAncPlayDelaySeconds: Float = 0f
+    private var autoSwitchAncPauseDelaySeconds: Float = 0f
+    private var pendingAncAutoSwitchRunnable: Runnable? = null
+    private lateinit var appContext: Context
+    private var mediaSessionManager: MediaSessionManager? = null
+    private lateinit var notificationListenerComponent: ComponentName
+    private var mediaSessionTrackingActive = false
+    private val trackedControllerCallbacks = mutableMapOf<PlatformMediaController, PlatformMediaController.Callback>()
+    private val activeSessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+        updateTrackedControllers(controllers ?: emptyList())
+    }
 
     var recentlyLostOwnership: Boolean = false
 
     private var lastPlayWithReplay: Boolean = false
     private var lastPlayTime: Long = 0L
 
-    fun initialize(audioManager: AudioManager, sharedPreferences: SharedPreferences) {
+    fun initialize(context: Context, audioManager: AudioManager, sharedPreferences: SharedPreferences) {
         if (this::audioManager.isInitialized) {
             return
         }
         this.audioManager = audioManager
         this.sharedPreferences = sharedPreferences
+        this.appContext = context.applicationContext
+        this.mediaSessionManager = appContext.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+        this.notificationListenerComponent = ComponentName(appContext, MediaSessionListenerService::class.java)
         Log.d("MediaController", "Initializing MediaController")
         relativeVolume = sharedPreferences.getBoolean("relative_conversational_awareness_volume", false)
         conversationalAwarenessVolume = sharedPreferences.getInt("conversational_awareness_volume", (audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 0.4).toInt())
         conversationalAwarenessPauseMusic = sharedPreferences.getBoolean("conversational_awareness_pause_music", false)
+        autoSwitchAncOnPlayback = sharedPreferences.getBoolean("auto_switch_anc_on_playback", false)
+        autoSwitchAncPlayDelaySeconds = sharedPreferences.getFloat("auto_switch_anc_play_delay_seconds", 0f)
+        autoSwitchAncPauseDelaySeconds = sharedPreferences.getFloat("auto_switch_anc_pause_delay_seconds", 0f)
 
         preferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
@@ -88,12 +116,110 @@ object MediaController {
                 "conversational_awareness_pause_music" -> {
                     conversationalAwarenessPauseMusic = sharedPreferences.getBoolean("conversational_awareness_pause_music", false)
                 }
+                "auto_switch_anc_on_playback" -> {
+                    autoSwitchAncOnPlayback = sharedPreferences.getBoolean("auto_switch_anc_on_playback", false)
+                    lastAncAutoSwitchIsActive = null
+                    pendingAncAutoSwitchRunnable?.let { handler.removeCallbacks(it) }
+                    pendingAncAutoSwitchRunnable = null
+                    updateMediaSessionTracking()
+                }
+                "auto_switch_anc_play_delay_seconds" -> {
+                    autoSwitchAncPlayDelaySeconds = sharedPreferences.getFloat("auto_switch_anc_play_delay_seconds", 0f)
+                }
+                "auto_switch_anc_pause_delay_seconds" -> {
+                    autoSwitchAncPauseDelaySeconds = sharedPreferences.getFloat("auto_switch_anc_pause_delay_seconds", 0f)
+                }
             }
         }
 
         sharedPreferences.registerOnSharedPreferenceChangeListener(preferenceChangeListener)
 
         audioManager.registerAudioPlaybackCallback(cb, null)
+        updateMediaSessionTracking()
+    }
+
+    fun isNotificationListenerEnabled(context: Context): Boolean {
+        val enabledPackages = NotificationManagerCompat.getEnabledListenerPackages(context)
+        return context.packageName in enabledPackages
+    }
+
+    fun retryMediaSessionTrackingIfNeeded() {
+        if (this::audioManager.isInitialized && autoSwitchAncOnPlayback && !mediaSessionTrackingActive) {
+            updateMediaSessionTracking()
+        }
+    }
+
+    private fun updateMediaSessionTracking() {
+        val manager = mediaSessionManager ?: return
+        if (autoSwitchAncOnPlayback) {
+            if (!mediaSessionTrackingActive) {
+                try {
+                    manager.addOnActiveSessionsChangedListener(
+                        activeSessionsListener, notificationListenerComponent, handler
+                    )
+                    mediaSessionTrackingActive = true
+                    updateTrackedControllers(manager.getActiveSessions(notificationListenerComponent))
+                } catch (e: SecurityException) {
+                    Log.w(
+                        "MediaController",
+                        "Notification listener access not granted; cannot auto-switch noise control mode based on playback state",
+                        e
+                    )
+                }
+            }
+        } else if (mediaSessionTrackingActive) {
+            manager.removeOnActiveSessionsChangedListener(activeSessionsListener)
+            mediaSessionTrackingActive = false
+            updateTrackedControllers(emptyList())
+        }
+    }
+
+    private fun updateTrackedControllers(newControllers: List<PlatformMediaController>) {
+        val newSet = newControllers.toSet()
+        val iterator = trackedControllerCallbacks.entries.iterator()
+        while (iterator.hasNext()) {
+            val (controller, callback) = iterator.next()
+            if (controller !in newSet) {
+                controller.unregisterCallback(callback)
+                iterator.remove()
+            }
+        }
+        for (controller in newControllers) {
+            if (!trackedControllerCallbacks.containsKey(controller)) {
+                val callback = object : PlatformMediaController.Callback() {
+                    override fun onPlaybackStateChanged(state: PlaybackState?) {
+                        evaluateAncAutoSwitch()
+                    }
+                }
+                controller.registerCallback(callback, handler)
+                trackedControllerCallbacks[controller] = callback
+            }
+        }
+        evaluateAncAutoSwitch()
+    }
+
+    private fun evaluateAncAutoSwitch() {
+        if (!autoSwitchAncOnPlayback) return
+        val isAnyPlaying = trackedControllerCallbacks.keys.any {
+            it.playbackState?.state == PlaybackState.STATE_PLAYING
+        }
+        if (lastAncAutoSwitchIsActive == isAnyPlaying) return
+        lastAncAutoSwitchIsActive = isAnyPlaying
+
+        pendingAncAutoSwitchRunnable?.let { handler.removeCallbacks(it) }
+
+        val delaySeconds = if (isAnyPlaying) autoSwitchAncPlayDelaySeconds else autoSwitchAncPauseDelaySeconds
+        val runnable = Runnable {
+            val targetMode = if (isAnyPlaying) NoiseControlMode.NOISE_CANCELLATION else NoiseControlMode.TRANSPARENCY
+            Log.d("MediaController", "Auto-switching noise control mode to $targetMode because playback active: $isAnyPlaying")
+            ServiceManager.getService()?.aacpManager?.sendControlCommand(
+                AACPManager.Companion.ControlCommandIdentifiers.LISTENING_MODE.value,
+                targetMode.ordinal + 1
+            )
+            pendingAncAutoSwitchRunnable = null
+        }
+        pendingAncAutoSwitchRunnable = runnable
+        handler.postDelayed(runnable, (delaySeconds * 1000).toLong())
     }
 
     val cb = object : AudioManager.AudioPlaybackCallback() {

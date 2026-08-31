@@ -17,6 +17,9 @@ import kotlin.math.roundToInt
 
 data class AppSettingsUiState(
     val showPhoneBatteryInWidget: Boolean = false,
+    val autoSwitchAncOnPlaybackEnabled: Boolean = false,
+    val autoSwitchAncPlayDelaySeconds: Float = 0f,
+    val autoSwitchAncPauseDelaySeconds: Float = 0f,
     val conversationalAwarenessPauseMusicEnabled: Boolean = false,
     val relativeConversationalAwarenessVolumeEnabled: Boolean = true,
     val disconnectWhenNotWearing: Boolean = false,
@@ -136,6 +139,9 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { currentState ->
             currentState.copy(
                 showPhoneBatteryInWidget = sharedPreferences.getBoolean("show_phone_battery_in_widget", false),
+                autoSwitchAncOnPlaybackEnabled = sharedPreferences.getBoolean("auto_switch_anc_on_playback", false),
+                autoSwitchAncPlayDelaySeconds = sharedPreferences.getFloat("auto_switch_anc_play_delay_seconds", 0f),
+                autoSwitchAncPauseDelaySeconds = sharedPreferences.getFloat("auto_switch_anc_pause_delay_seconds", 0f),
                 conversationalAwarenessPauseMusicEnabled = sharedPreferences.getBoolean("conversational_awareness_pause_music", false),
                 relativeConversationalAwarenessVolumeEnabled = sharedPreferences.getBoolean("relative_conversational_awareness_volume", true),
                 disconnectWhenNotWearing = sharedPreferences.getBoolean("disconnect_when_not_wearing", false),
@@ -160,6 +166,21 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
     fun setShowPhoneBatteryInWidget(enabled: Boolean) {
         sharedPreferences.edit { putBoolean("show_phone_battery_in_widget", enabled) }
         _uiState.update { it.copy(showPhoneBatteryInWidget = enabled) }
+    }
+
+    fun setAutoSwitchAncOnPlaybackEnabled(enabled: Boolean) {
+        sharedPreferences.edit { putBoolean("auto_switch_anc_on_playback", enabled) }
+        _uiState.update { it.copy(autoSwitchAncOnPlaybackEnabled = enabled) }
+    }
+
+    fun setAutoSwitchAncPlayDelaySeconds(seconds: Float) {
+        sharedPreferences.edit { putFloat("auto_switch_anc_play_delay_seconds", seconds) }
+        _uiState.update { it.copy(autoSwitchAncPlayDelaySeconds = seconds) }
+    }
+
+    fun setAutoSwitchAncPauseDelaySeconds(seconds: Float) {
+        sharedPreferences.edit { putFloat("auto_switch_anc_pause_delay_seconds", seconds) }
+        _uiState.update { it.copy(autoSwitchAncPauseDelaySeconds = seconds) }
     }
 
     fun setConversationalAwarenessPauseMusicEnabled(enabled: Boolean) {
